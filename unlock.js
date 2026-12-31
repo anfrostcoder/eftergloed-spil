@@ -10,11 +10,22 @@ async function open(code) {
   // En lille prøve afviser en forkert kode, før det store spil hentes.
   try { await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.checkIv) }, key, b64(info.check)); } catch { return null; }
   const data = await (await get(info.file)).arrayBuffer();
-  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.iv) }, key, data));
+  const all=new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.iv) }, key, data));
+  const n=new DataView(all.buffer).getUint32(0), header=JSON.parse(new TextDecoder().decode(all.subarray(4,4+n)));
+  if(Array.isArray(header))return {files:header,all:all.subarray(4+n)};
+  // Læs billedreferencen fra den autentificerede hovedpakke, ikke fra cachen.
+  const {media,files}=header;
+  if(!/^\.\/spil-[a-zA-Z0-9]+\.bin$/.test(media.file))throw Error('Pakke');
+  const artKey=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:b64(media.salt),iterations:info.iterations},base,{name:'AES-GCM',length:256},false,['decrypt']);
+  const pictures=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(media.iv)},artKey,await (await get(media.file)).arrayBuffer());
+  const stream=new Blob([all.subarray(4+n)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const app=await new Response(stream).arrayBuffer();
+  if(files.reduce((n,f)=>n+f.size,0)!==pictures.byteLength+app.byteLength)throw Error('Størrelse');
+  return {files,all:new Uint8Array(await new Blob([pictures,app]).arrayBuffer())};
 }
-async function start(all) {
-  const n = new DataView(all.buffer).getUint32(0), files = JSON.parse(new TextDecoder().decode(all.subarray(4, 4 + n))), url = {}, text = {};
-  let at = 4 + n;
+async function start({files,all}) {
+  const url = {}, text = {};
+  let at = 0;
   for (const f of files) { const part = all.subarray(at, at += f.size); if (/\.(css|html|js)$/.test(f.path)) text[f.path] = new TextDecoder().decode(part); else url[f.path] = URL.createObjectURL(new Blob([part], { type: f.type })); }
   globalThis.EFTERGLOED_ART = Object.fromEntries(Object.keys(url).filter((p) => p.startsWith('art/')).map((p) => [p.slice(4), url[p]]));
   const page = new DOMParser().parseFromString(text['index.html'], 'text/html');
