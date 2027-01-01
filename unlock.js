@@ -51,7 +51,7 @@ form.onsubmit = async (e) => {
   e.preventDefault(); button.disabled = true; say('Henter spillet. Det kan tage lidt tid ...');
   try {
     const all = await open(tidy(field.value));
-    if (all) return await start(all);
+    if (all) { field.value=''; return await start(all); }
     say('Koden passer ikke. Prøv igen.'); field.select();
   } catch (err) { console.error(err); say('Spillet kunne ikke hentes. Prøv igen om lidt.'); }
   button.disabled = false;
