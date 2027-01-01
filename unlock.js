@@ -9,7 +9,16 @@ async function open(code) {
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(info.salt), iterations: info.iterations }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   // En lille prøve afviser en forkert kode, før det store spil hentes.
   try { await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.checkIv) }, key, b64(info.check)); } catch { return null; }
-  const data = await (await get(info.file)).arrayBuffer();
+  const packet = async file => {
+    if(!/^\.\/spil-[a-zA-Z0-9]+\.bin$/.test(file)) throw Error('Pakke');
+    if(!info.storage) return get(file);
+    const url=new URL(info.storage);
+    if(url.protocol!=='https:'||url.origin!==info.storage) throw Error('Lager');
+    const r=await fetch(new URL(file,url),{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!r.ok) throw Error('hent');
+    return r;
+  };
+  const data = await (await packet(info.file)).arrayBuffer();
   const all=new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.iv) }, key, data));
   const n=new DataView(all.buffer).getUint32(0), header=JSON.parse(new TextDecoder().decode(all.subarray(4,4+n)));
   if(Array.isArray(header))return {files:header,all:all.subarray(4+n)};
@@ -17,7 +26,7 @@ async function open(code) {
   const {media,files}=header;
   if(!/^\.\/spil-[a-zA-Z0-9]+\.bin$/.test(media.file))throw Error('Pakke');
   const artKey=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:b64(media.salt),iterations:info.iterations},base,{name:'AES-GCM',length:256},false,['decrypt']);
-  const pictures=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(media.iv)},artKey,await (await get(media.file)).arrayBuffer());
+  const pictures=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(media.iv)},artKey,await (await packet(media.file)).arrayBuffer());
   const stream=new Blob([all.subarray(4+n)]).stream().pipeThrough(new DecompressionStream('gzip'));
   const app=await new Response(stream).arrayBuffer();
   if(files.reduce((n,f)=>n+f.size,0)!==pictures.byteLength+app.byteLength)throw Error('Størrelse');
