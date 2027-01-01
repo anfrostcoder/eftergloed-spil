@@ -18,7 +18,22 @@ async function open(code) {
     if(!r.ok) throw Error('hent');
     return r;
   };
-  const data = await (await packet(info.file)).arrayBuffer();
+  async function download(){
+    if(info.more===undefined)return (await packet(info.file)).arrayBuffer();
+    const limit=44*1024*1024;
+    if(!Array.isArray(info.more)||!info.more.length||info.more.length>7||
+      !Number.isSafeInteger(info.size)||Math.ceil(info.size/limit)!==info.more.length+1||
+      info.more.some((f,i)=>f!==info.file.replace('.bin','p'+(i+1)+'.bin')))throw Error('Pakke');
+    const target=new Uint8Array(info.size);
+    let offset=0;
+    for(const f of [info.file,...info.more]){
+      const chunk=await (await packet(f)).arrayBuffer();
+      if(chunk.byteLength!==Math.min(limit,target.length-offset))throw Error('Pakke');
+      target.set(new Uint8Array(chunk),offset);offset+=chunk.byteLength;
+    }
+    return target;
+  }
+  const data=await download();
   const all=new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(info.iv) }, key, data));
   const n=new DataView(all.buffer).getUint32(0), header=JSON.parse(new TextDecoder().decode(all.subarray(4,4+n)));
   if(Array.isArray(header))return {files:header,all:all.subarray(4+n)};
